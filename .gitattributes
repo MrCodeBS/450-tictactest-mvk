@@ -1,3 +1,9 @@
 gradlew text eol=lf
 *.bat text eol=crlf
 *.jar binary
+
+# Dateien, die auf Linux-Servern laufen bzw. per OpenTofu (filebase64/templatefile) byte-genau in
+# user_data landen, immer mit LF - sonst "#!/bin/bash\r: required file not found" (gesehen auf prod).
+*.sh text eol=lf
+*.tftpl text eol=lf
+iac/modules/tictactest/files/* text eol=lf

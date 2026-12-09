@@ -92,7 +92,7 @@ create_infra() {
     || die "AWS-Credentials ungueltig/abgelaufen - Learner Lab starten und ~/.aws/credentials aktualisieren"
 
   info "tofu init + apply in $DEST/iac"
-  cd "$DEST/iac"
+  cd "$DEST/iac/envs/${TARGET_ENV:-staging}"
   tofu init -input=false
   tofu apply -input=false   # fragt nach Bestaetigung ("yes")
 
@@ -113,7 +113,7 @@ create_infra() {
 
 # -----------------------------------------------------------------------------
 setup_github() {
-  cd "$DEST/iac"
+  cd "$DEST/iac/envs/${TARGET_ENV:-staging}"
   local vars
   vars="$(tofu output -raw github_variables)" || die "Keine Outputs - zuerst 'infra' ausfuehren"
 

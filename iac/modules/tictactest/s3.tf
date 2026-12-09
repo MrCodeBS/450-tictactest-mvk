@@ -7,7 +7,7 @@
 # beiden Buckets per CloudFormation-Stack erstellt (eindeutige Namen generiert CloudFormation, wie bucket_prefix);
 # alle weiteren Einstellungen sind normale OpenTofu-Ressourcen.
 resource "aws_cloudformation_stack" "buckets" {
-  name = "${local.name}-buckets"
+  name = var.bucket_stack_name != "" ? var.bucket_stack_name : "${local.name}-buckets"
   template_body = jsonencode({
     AWSTemplateFormatVersion = "2010-09-09"
     Resources = {
