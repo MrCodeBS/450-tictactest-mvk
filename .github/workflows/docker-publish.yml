@@ -56,7 +56,7 @@ jobs:
           echo "LATEST_TAG=ghcr.io/${REPO}-devcontainer:latest" >> $GITHUB_ENV
 
       - name: Build and push versioned image
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: .devcontainer/Dockerfile
