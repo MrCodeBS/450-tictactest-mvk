@@ -21,7 +21,7 @@ Das Spiel selbst wird **nicht verändert**. Betrieben wird das unveränderte Jar
 | GoTTY | Funktional ähnlich, aber seit Jahren kaum gepflegt → Sicherheitsrisiko. |
 | websocketd | Nur zeilenweiser Text, kein PTY. Eigene HTML/JS-Seite und ANSI-Behandlung nötig. |
 
-Version **1.7.7**, auf dem Server mit fester SHA-256-Prüfsumme installiert (siehe `iac/variables.tf`).
+Version **1.7.7**, auf dem Server mit fester SHA-256-Prüfsumme installiert (siehe `iac/modules/tictactest/variables.tf`).
 
 ## Funktionsweise
 
@@ -104,7 +104,7 @@ Ein Tag `v*` erzeugt jetzt (siehe [`release.yml`](../.github/workflows/release.y
 - `tictactest-frontend-<version>.zip`
 - `checksums.txt` (SHA-256 beider Assets)
 
-**Start-Skript, systemd-Unit, nginx-Konfiguration** gehören zur **Infrastruktur** (`iac/files/`, per cloud-init installiert):
+**Start-Skript, systemd-Unit, nginx-Konfiguration** gehören zur **Infrastruktur** (`iac/modules/tictactest/files/`, per cloud-init installiert):
 Sie beschreiben *wie* und *wo* die App läuft, sind für jede Version gleich und ändern sich mit der Umgebung, nicht mit dem Spiel.
 Würden sie im Release liegen, müsste jedes Deployment auch die Server-Konfiguration ändern.
 

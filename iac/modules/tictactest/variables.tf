@@ -5,14 +5,19 @@ variable "aws_region" {
 }
 
 variable "environment" {
-  description = "Zielumgebung der Infrastruktur (dev, staging oder prod)"
+  description = "Zielumgebung (staging oder prod). Kein Default: jede Umgebung muss sich explizit benennen."
   type        = string
-  default     = "dev"
 
   validation {
-    condition     = contains(["dev", "staging", "prod"], var.environment)
-    error_message = "Die Umgebung muss 'dev', 'staging' oder 'prod' sein."
+    condition     = contains(["staging", "prod"], var.environment)
+    error_message = "Die Umgebung muss 'staging' oder 'prod' sein (dev laeuft lokal im Devcontainer)."
   }
+}
+
+variable "bucket_stack_name" {
+  description = "Optional: abweichender Name des CloudFormation-Stacks fuer die Buckets. Nur fuer die Uebernahme einer bestehenden Umgebung (Name ist ForceNew -> sonst neue Buckets und neue Frontend-URL)."
+  type        = string
+  default     = ""
 }
 
 variable "project_name" {

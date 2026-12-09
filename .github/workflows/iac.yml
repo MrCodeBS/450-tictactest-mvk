@@ -16,11 +16,14 @@ on:
 
 jobs:
   validate:
-    name: OpenTofu Format & Validate
+    name: OpenTofu Format & Validate (${{ matrix.environment }})
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        environment: [staging, prod]
     defaults:
       run:
-        working-directory: iac
+        working-directory: iac/envs/${{ matrix.environment }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -29,7 +32,7 @@ jobs:
         uses: opentofu/setup-opentofu@v1
 
       - name: Check formatting
-        run: tofu fmt -check
+        run: tofu fmt -check -recursive ../..
 
       - name: Initialize OpenTofu (without backend)
         run: tofu init -backend=false

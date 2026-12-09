@@ -89,7 +89,7 @@ jobs:
     if: inputs.deploy_backend
     runs-on: ubuntu-latest
     environment:
-      name: production
+      name: staging
       url: ${{ vars.VERSION_URL }}
     env:
       VERSION: ${{ needs.preflight.outputs.version }}
@@ -148,7 +148,7 @@ jobs:
     if: inputs.deploy_frontend
     runs-on: ubuntu-latest
     environment:
-      name: production
+      name: staging
       url: ${{ vars.FRONTEND_URL }}
     env:
       VERSION: ${{ needs.preflight.outputs.version }}

@@ -47,6 +47,12 @@ resource "aws_security_group" "tictactest_sg" {
   tags = {
     Name = "${local.name}-sg"
   }
+
+  # Der Name ist ForceNew. Bei einer Umbenennung (z. B. dev -> staging) zuerst die neue Gruppe
+  # anlegen, an die Instanz haengen und erst dann die alte loeschen -> keine Unterbrechung.
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
 # Port 80: nginx -> Web-Konsole (ttyd) und Versionsabfrage. Muss oeffentlich sein, sonst kann niemand spielen.
@@ -57,6 +63,12 @@ resource "aws_vpc_security_group_ingress_rule" "http" {
   from_port         = 80
   to_port           = 80
   cidr_ipv4         = "0.0.0.0/0"
+
+  # Regeln mit der Gruppe zusammen "zuerst neu, dann alt loeschen" - sonst ist Port 80 kurz zu
+  # (bei der Umbenennung dev -> staging beobachtet: ca. 20 s nicht erreichbar).
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
 # Port 22: nur wenn ein SSH-Key gesetzt ist, und nur vom erlaubten CIDR.
@@ -68,6 +80,12 @@ resource "aws_vpc_security_group_ingress_rule" "ssh" {
   from_port         = 22
   to_port           = 22
   cidr_ipv4         = var.allowed_ssh_cidr
+
+  # Regeln mit der Gruppe zusammen "zuerst neu, dann alt loeschen" - sonst ist Port 80 kurz zu
+  # (bei der Umbenennung dev -> staging beobachtet: ca. 20 s nicht erreichbar).
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
 # Ausgehend: dnf, GitHub (ttyd-Download), S3 und SSM-Endpunkte (HTTPS) + HTTP fuer Paket-Mirrors.
@@ -76,6 +94,12 @@ resource "aws_vpc_security_group_egress_rule" "all" {
   description       = "Ausgehend (Pakete, S3, SSM)"
   ip_protocol       = "-1"
   cidr_ipv4         = "0.0.0.0/0"
+
+  # Regeln mit der Gruppe zusammen "zuerst neu, dann alt loeschen" - sonst ist Port 80 kurz zu
+  # (bei der Umbenennung dev -> staging beobachtet: ca. 20 s nicht erreichbar).
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
 # ---------------------------------------------------------------------------
@@ -106,6 +130,13 @@ resource "aws_instance" "tictactest_server" {
   # user_data laeuft aber nur beim allerersten Boot - Setup-Aenderungen erfordern daher ein
   # bewusstes "tofu apply -replace=aws_instance.tictactest_server" + erneutes Deployment.
   user_data_replace_on_change = false
+
+  # data.aws_ami liefert immer das neueste Amazon-Linux-Image. Ohne ignore_changes wuerde jedes neue
+  # AMI die Instanz ersetzen (neue Instanz-ID, Version weg). Image-Updates sind bewusste Entscheide:
+  #   tofu apply -replace=module.tictactest.aws_instance.tictactest_server   (danach neu deployen)
+  lifecycle {
+    ignore_changes = [ami]
+  }
 
   metadata_options {
     http_tokens = "required" # IMDSv2
