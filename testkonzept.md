@@ -170,3 +170,53 @@ Alle geforderten Kriterien für Modul 450 und 324 sind erfüllt:
 - [x] Mutation Testing mit PITest erfolgreich integriert
 - [x] 90 % Branch-Coverage-Gate im CI-Script aktiv (aktuell 100 % Branch Coverage)
 - [x] Release-Prozess mit `CHANGELOG.md`, `RELEASE.md` und GitHub Action `.github/workflows/release.yml`
+
+---
+
+## 9. Teststufen pro Umgebung und Promotion-Regeln
+
+> Ergänzung für die Umgebungen dev → staging → prod (Auftrag 324-1, Vorbereitung 450-1).
+> Umgebungskonzept, Szenarien und Abläufe: [docs/environments.md](docs/environments.md).
+> ✅ umgesetzt · 📝 konzeptionell (Ausbau in Auftrag 450-1/450-2 und 324-3)
+
+### 9.1 Welche Tests laufen wo?
+
+| Umgebung | Was wird getestet | Tests | Status |
+|---|---|---|---|
+| **dev** (lokal) | eigener Code während der Entwicklung | Unit-, Property- und E2E-Konsolentests (`./gradlew test`), Spiel lokal in ttyd | ✅ |
+| **CI** (jeder Push) | jeder Commit auf jedem Branch | alle JUnit-/jqwik-/Pioneer-Tests, Branch-Coverage-Gate ≥ 90 %, IaC `tofu fmt` + `validate` für staging und prod | ✅ |
+| **Release** (Tag `v*`) | das Artefakt, das ausgeliefert wird | Tests erneut, Build von Jar + Frontend-Zip, SHA-256 in `checksums.txt` | ✅ |
+| **staging** | das **Release-Artefakt** in produktionsnaher Umgebung | Prüfsumme, Smoke-Test (ganze Partie mit Eingaben 0–8 auf der Instanz), Versionsprüfung Backend (`/version.txt`) und Frontend (`version.txt`), `config.js` vorhanden | ✅ |
+| **staging – Abnahme** | Verhalten aus Sicht der Spielenden | Abnahme-Checkliste (9.3); 📝 automatisierter Browser-E2E-Test (Seite laden, Partie im Terminal spielen) | 📝 |
+| **prod** | dass die Promotion geklappt hat | gleiche Prüfungen wie staging nach dem Deployment (Smoke-Test, Versionen) | ✅ (manuell ausgelöst) |
+| **prod – Betrieb** | laufender Betrieb | 📝 Monitoring: Erreichbarkeit Frontend + `/version.txt` alle 5 min, Alarm bei Fehler | 📝 |
+
+### 9.2 Promotion-Regeln (dev → staging → prod)
+
+Ein Release darf nur weiter, wenn **alle** Bedingungen des Übergangs erfüllt sind. Es wird **nie** neu gebaut: Weitergereicht wird immer dasselbe Artefakt (gleiche SHA-256).
+
+| Übergang | Bedingungen (Quality Gate) | Wer entscheidet | Status |
+|---|---|---|---|
+| **dev → main** | CI grün: alle Tests, Branch-Coverage ≥ 90 %, `tofu validate` | Pipeline (automatisch) | ✅ |
+| **main → Release (Tag)** | CI auf dem getaggten Commit grün, `CHANGELOG.md` ergänzt, Version nach SemVer | Entwickler:in (setzt den Tag) | ✅ |
+| **Release → staging** | Release-Workflow grün (Tests + Build), Prüfsummen vorhanden | Pipeline (automatisch) | ✅ |
+| **Deployment staging gilt als erfolgreich** | Prüfsumme ok, Smoke-Test ok (sonst bleibt alte Version aktiv), `/version.txt` == neue Version innert 2 min, Frontend liefert neue `version.txt`, `config.js` vorhanden | Pipeline (automatisch, Workflow rot bei Fehler) | ✅ |
+| **staging → prod** | Deployment auf staging erfolgreich **und** Abnahme-Checkliste (9.3) bestanden **und** keine offenen Fehler mit Schweregrad „hoch“ **und** Freigabe durch eine zweite Person | Required Reviewer im GitHub Environment `prod` (z. B. Teampartner:in / Lehrperson) | 📝 324-3 |
+| **Deployment prod gilt als erfolgreich** | gleiche Prüfungen wie staging; sonst **Rollback** auf die vorherige prod-Version | Pipeline + Betrieb | ✅ Prüfungen, 📝 automatischer Rollback |
+| **Hotfix → prod** | wie staging → prod, aber verkürzte Abnahme: Fehler reproduziert und behoben, Smoke-Test, Kernfälle der Checkliste (Start, Zug, Spielende) | Freigabe durch zweite Person | 📝 |
+
+**Ablehnung**: Fällt ein Release auf staging durch, bleibt er auf staging (oder staging wird auf die prod-Version zurückgesetzt); er wird **nie** nach prod befördert. Die Korrektur kommt mit einer neuen Version, die alle Gates erneut durchläuft (Szenario B).
+
+### 9.3 Abnahme-Checkliste staging
+
+| # | Prüfung | Erwartet |
+|---|---|---|
+| 1 | Frontend öffnen | Seite lädt, Terminal eingebettet, Backend- und Frontend-Version entsprechen dem Release |
+| 2 | Zug eingeben (`4` + Enter) | X erscheint, Computer antwortet mit O |
+| 3 | Ungültige Eingabe (`x`, `9`, belegtes Feld) | Meldung, erneute Abfrage, kein Absturz |
+| 4 | Partie zu Ende spielen | Gewinner- bzw. Unentschieden-Meldung; Gegner ist der in `main()` gesetzte Spieler |
+| 5 | „Neue Runde“ | neue Partie startet (neue Verbindung) |
+| 6 | Zwei Tabs gleichzeitig | zwei unabhängige Partien |
+| 7 | Änderungen laut `CHANGELOG.md` | sichtbar bzw. nachvollziehbar |
+
+Ergebnis (bestanden / abgelehnt mit Grund) wird im Release-Kommentar bzw. als Freigabe-Kommentar im Deployment festgehalten 📝.

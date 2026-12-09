@@ -1,5 +1,7 @@
 # Infrastructure as Code (IaC) Dokumentation – TicTacTest
 
+> **Hinweis (Dezember 2026):** Die OpenTofu-Konfiguration wurde in Auftrag 324-2 umgebaut: Modul `iac/modules/tictactest` + Root-Modul pro Umgebung `iac/envs/staging` und `iac/envs/prod`. Die Pfade unten beschreiben den Stand des IaC-Auftrags. Aktueller Aufbau: [docs/environments.md](docs/environments.md).
+
 Diese Dokumentation beschreibt die Umsetzung und theoretischen Grundlagen des Auftrags **«OpenTofu / Terraform – Erste Cloud-Infrastruktur»** im Modul 324 im Repository des Projekts **TicTacTest**.
 
 ---

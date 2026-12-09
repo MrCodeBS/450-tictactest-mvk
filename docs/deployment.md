@@ -48,8 +48,8 @@ Browser ──HTTP──────────┼─► S3 Static Website (Fro
 
 ## 2. Infrastruktur (Auftrag 2)
 
-Dateien: [`iac/main.tf`](../iac/main.tf), [`iac/s3.tf`](../iac/s3.tf), [`iac/outputs.tf`](../iac/outputs.tf),
-[`iac/variables.tf`](../iac/variables.tf), [`iac/user_data.yaml.tftpl`](../iac/user_data.yaml.tftpl), [`iac/files/`](../iac/files).
+Dateien: Modul [`iac/modules/tictactest/`](../iac/modules/tictactest) ([`main.tf`](../iac/modules/tictactest/main.tf), [`s3.tf`](../iac/modules/tictactest/s3.tf), [`outputs.tf`](../iac/modules/tictactest/outputs.tf),
+[`variables.tf`](../iac/modules/tictactest/variables.tf), [`user_data.yaml.tftpl`](../iac/modules/tictactest/user_data.yaml.tftpl), [`files/`](../iac/modules/tictactest/files)) und pro Umgebung ein Root-Modul unter [`iac/envs/`](../iac/envs) – siehe [environments.md](environments.md).
 
 ### Anforderungen und Umsetzung
 
@@ -119,7 +119,7 @@ Diese Befehle sind die Vorlage für die Pipeline. Voraussetzung: Learner Lab ges
 ### 3.1 Infrastruktur
 
 ```bash
-cd iac
+cd iac/envs/staging          # bzw. iac/envs/prod (seit Auftrag 324-2)
 tofu init
 tofu apply                 # einmalig bzw. nur bei Infrastruktur-Änderungen
 tofu output                # URLs, instance_id, Bucket-Namen
@@ -160,7 +160,7 @@ aws s3 sync site/ s3://$FRONTEND_BUCKET/ --delete --exclude config.js --cache-co
 curl $FRONTEND_URL/version.txt                      # -> 1.2.0
 ```
 
-Was `tictactest-deploy` auf der Instanz tut ([Quelle](../iac/files/tictactest-deploy.sh)):
+Was `tictactest-deploy` auf der Instanz tut ([Quelle](../iac/modules/tictactest/files/tictactest-deploy.sh)):
 
 1. Jar aus `s3://<artifacts>/backend/<v>/` in ein Temp-Verzeichnis laden (Instance Profile)
 2. **Smoke-Test**: eine ganze Partie mit Eingaben `0…8` spielen, Ausgabe muss `winner` oder `draw` enthalten
@@ -172,7 +172,7 @@ Was `tictactest-deploy` auf der Instanz tut ([Quelle](../iac/files/tictactest-de
 Gleiche Befehle mit `TAG=v1.3.0`. Danach:
 
 ```bash
-cd iac && tofu plan        # -> "No changes. Your infrastructure matches the configuration."
+cd iac/envs/staging && tofu plan        # -> "No changes. Your infrastructure matches the configuration."
 ```
 
 OpenTofu sieht keine Änderung, weil die Version nirgends in der Infrastruktur steht (nur in `app.env` auf der
