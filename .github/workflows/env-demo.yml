@@ -1,0 +1,38 @@
+name: Environment Demo
+
+# Auftrag 324-2 Teil 4: derselbe Job erhaelt je nach "environment:" andere Werte.
+# Gibt nur Variablen aus - niemals Secrets (auch nicht umgewandelt/kodiert).
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Umgebung'
+        type: choice
+        options: [staging, prod]
+        default: staging
+
+permissions:
+  contents: read
+
+jobs:
+  show:
+    name: Werte von ${{ inputs.environment }}
+    runs-on: ubuntu-latest
+    environment:
+      name: ${{ inputs.environment }}
+      url: ${{ vars.FRONTEND_URL }}
+    steps:
+      - name: Show environment variables (no secrets)
+        run: |
+          {
+            echo "### Environment: ${{ inputs.environment }}"
+            echo "| Variable | Wert |"
+            echo "|---|---|"
+            echo "| AWS_REGION (Repository) | ${{ vars.AWS_REGION }} |"
+            echo "| INSTANCE_ID | ${{ vars.INSTANCE_ID }} |"
+            echo "| ARTIFACTS_BUCKET | ${{ vars.ARTIFACTS_BUCKET }} |"
+            echo "| FRONTEND_BUCKET | ${{ vars.FRONTEND_BUCKET }} |"
+            echo "| FRONTEND_URL | ${{ vars.FRONTEND_URL }} |"
+            echo "| VERSION_URL | ${{ vars.VERSION_URL }} |"
+            echo "| AWS-Secrets gesetzt? | ${{ secrets.AWS_SESSION_TOKEN != '' }} (nur ja/nein, nie der Wert) |"
+          } | tee -a "$GITHUB_STEP_SUMMARY"

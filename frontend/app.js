@@ -25,6 +25,14 @@
       .catch(function (e) { el.textContent = "nicht erreichbar (" + e.message + ")"; });
   }
 
+  // Hinweis auf Nicht-prod-Umgebungen. Ob er erscheint, entscheidet die Konfiguration
+  // (config.js aus OpenTofu), nicht das Artefakt - staging und prod bekommen dasselbe Frontend.
+  if (cfg.showBanner) {
+    var banner = document.getElementById("env-banner");
+    banner.textContent = (cfg.environment || "test").toUpperCase() + " – Testumgebung, nicht für Spielende";
+    banner.hidden = false;
+  }
+
   document.getElementById("restart").addEventListener("click", startGame);
 
   startGame();

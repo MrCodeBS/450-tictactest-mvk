@@ -14,7 +14,16 @@ public class TicTacToeMain {
 	public static final int BOARD_SIZE = 9;
 
 	public static void main(String[] args) {
+		System.out.println("TicTacTest " + version() + " - du bist X, der Computer O.");
 		play(new HumanPlayer(), new PerfectPlayer());
+	}
+
+	/**
+	 * @return the version from the jar manifest (Implementation-Version, set by the release build), or "dev"
+	 */
+	public static String version() {
+		String v = TicTacToeMain.class.getPackage().getImplementationVersion();
+		return v == null ? "dev" : v;
 	}
 
 	/**

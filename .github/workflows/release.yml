@@ -67,6 +67,13 @@ jobs:
           sha256sum "tictactest-$VERSION.jar" "tictactest-frontend-$VERSION.zip" > checksums.txt
           cat checksums.txt
 
+      - name: Latest release only for the highest version (hotfixes are not "Latest")
+        id: latest
+        run: |
+          HIGHEST=$(git tag -l "v*" | sort -V | tail -1)
+          if [ "$HIGHEST" = "$TAG" ]; then echo "make_latest=true" >> "$GITHUB_OUTPUT"; else echo "make_latest=false" >> "$GITHUB_OUTPUT"; fi
+          echo "hoechster Tag: $HIGHEST, dieser: $TAG"
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -86,49 +93,26 @@ jobs:
             ```
             Web-Variante: siehe [docs/webkonsole.md](https://github.com/${{ github.repository }}/blob/main/docs/webkonsole.md).
 
-            Siehe [CHANGELOG.md](https://github.com/${{ github.repository }}/blob/main/CHANGELOG.md) für alle Änderungen.
+            Siehe [CHANGELOG.md](https://github.com/${{ github.repository }}/blob/${{ env.TAG }}/CHANGELOG.md) für alle Änderungen (Stand dieses Tags).
           files: |
             build/libs/tictactest-${{ env.VERSION }}.jar
             build/libs/tictactest-frontend-${{ env.VERSION }}.zip
             build/libs/checksums.txt
           draft: false
           prerelease: false
+          make_latest: ${{ steps.latest.outputs.make_latest }}
 
-  changes:
-    name: Detect changes since previous release
-    runs-on: ubuntu-latest
+
+  deploy-staging:
+    name: Deploy to staging
     needs: release
-    outputs:
-      backend: ${{ steps.diff.outputs.backend }}
-      frontend: ${{ steps.diff.outputs.frontend }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0 # alle Tags + History, sonst gibt es keinen Vorgaenger-Tag
-
-      - name: Compare with previous release tag
-        id: diff
-        env:
-          TAG: ${{ needs.release.outputs.tag }}
-        run: ./scripts/detect-changes.sh "$TAG" >> "$GITHUB_OUTPUT"
-
-      - name: Summary
-        run: |
-          {
-            echo "### Änderungserkennung für ${{ needs.release.outputs.tag }}"
-            echo "| Teil | Deploy |"
-            echo "|---|---|"
-            echo "| Backend | ${{ steps.diff.outputs.backend }} |"
-            echo "| Frontend | ${{ steps.diff.outputs.frontend }} |"
-          } >> "$GITHUB_STEP_SUMMARY"
-
-  deploy:
-    name: Deploy
-    needs: [release, changes]
-    if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true'
+    # Jeder Release landet automatisch auf staging. Was deployt wird, entscheidet deploy.yml
+    # durch Vergleich mit der Version, die auf staging LAEUFT (nicht mit dem vorherigen Tag).
+    permissions:
+      contents: write
+      issues: read
     uses: ./.github/workflows/deploy.yml
     with:
       tag: ${{ needs.release.outputs.tag }}
-      deploy_backend: ${{ needs.changes.outputs.backend == 'true' }}
-      deploy_frontend: ${{ needs.changes.outputs.frontend == 'true' }}
+      environment: staging
     secrets: inherit

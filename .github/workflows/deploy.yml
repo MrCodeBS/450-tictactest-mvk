@@ -1,194 +1,310 @@
 name: Deploy
 
-# Deployt die Artefakte eines bestehenden GitHub-Releases (es wird nichts neu gebaut,
-# und die Infrastruktur wird nicht angefasst - kein tofu apply).
-#  - automatisch aus release.yml (nur die geaenderten Teile)
-#  - manuell (workflow_dispatch): beliebige veroeffentlichte Version, z. B. fuer Rollback
+# Deployt die Artefakte eines bestehenden GitHub-Releases in EINE Umgebung (staging oder prod).
+# Es wird nichts neu gebaut und keine Infrastruktur veraendert (kein tofu apply).
+#
+#  - automatisch: release.yml ruft diesen Workflow fuer staging auf (jeder Tag v*)
+#  - Promotion / Rollback / gezieltes Deployment: "Run workflow" -> "Use workflow from: Tags -> vX.Y.Z",
+#    Umgebung waehlen. prod ist im GitHub Environment auf Tags v* beschraenkt und braucht eine Freigabe.
+#
+# Ablauf:  prepare -> [gate, nur prod] -> deploy (Freigabe bei prod) -> Smoke-Tests + Umgebungspruefungen
+# Gates und Freigaberegeln: testkonzept.md Abschnitt 9.2 / docs/deployment.md
 on:
   workflow_call:
     inputs:
       tag:
         type: string
         required: true
-      deploy_backend:
-        type: boolean
-        default: true
-      deploy_frontend:
-        type: boolean
-        default: true
-  workflow_dispatch:
-    inputs:
-      tag:
-        description: 'Release-Tag, der deployt werden soll (z. B. v1.2.0)'
+      environment:
         type: string
         required: true
-      deploy_backend:
-        description: 'Backend (Jar) deployen'
+      force:
         type: boolean
-        default: true
-      deploy_frontend:
-        description: 'Frontend deployen'
+        default: false
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Zielumgebung'
+        type: choice
+        options: [staging, prod]
+        default: staging
+      tag:
+        description: 'Release-Tag (leer = der unter "Use workflow from" gewaehlte Tag; fuer prod Pflicht: Tag waehlen)'
+        type: string
+        default: ''
+      force:
+        description: 'Backend und Frontend deployen, auch wenn unveraendert'
         type: boolean
-        default: true
-
-# Nie zwei Deployments gleichzeitig; ein laufendes wird nicht abgebrochen, das neue wartet.
-concurrency:
-  group: deploy-production
-  cancel-in-progress: false
+        default: false
 
 permissions:
   contents: read
 
 env:
-  TAG: ${{ inputs.tag }}
-  AWS_REGION: ${{ vars.AWS_REGION }}
   GH_TOKEN: ${{ github.token }}
 
 jobs:
-  preflight:
-    name: Preflight (Version + AWS-Credentials)
+  prepare:
+    name: Prepare (${{ inputs.environment }})
     runs-on: ubuntu-latest
     outputs:
-      version: ${{ steps.v.outputs.version }}
+      tag: ${{ steps.t.outputs.tag }}
+      version: ${{ steps.t.outputs.version }}
     steps:
-      - name: Validate tag
-        id: v
+      - name: Resolve and validate tag
+        id: t
+        env:
+          IN_TAG: ${{ inputs.tag }}
+          ENVIRONMENT: ${{ inputs.environment }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]]; then
-            echo "::error::Ungueltiger Tag '$TAG' (erwartet z. B. v1.2.0)"; exit 1
+          TAG="$IN_TAG"
+          if [ -z "$TAG" ]; then
+            [ "$REF_TYPE" = "tag" ] || { echo "::error::Kein Tag angegeben - unter 'Use workflow from' einen Tag waehlen oder 'tag' ausfuellen"; exit 1; }
+            TAG="$REF_NAME"
+          fi
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Ungueltiger Tag '$TAG' (erwartet z. B. v1.6.0)"; exit 1
+          fi
+          # prod nur von genau diesem Tag aus (Workflow-Version = Release-Version; Environment-Regel v*)
+          if [ "$ENVIRONMENT" = "prod" ] && { [ "$REF_TYPE" != "tag" ] || [ "$REF_NAME" != "$TAG" ]; }; then
+            echo "::error::prod-Deployments laufen nur vom Release-Tag selbst: 'Use workflow from' = $TAG"; exit 1
           fi
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null \
             || { echo "::error::Release $TAG existiert nicht"; exit 1; }
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
 
-      - name: Configure AWS credentials (Learner Lab)
-        uses: aws-actions/configure-aws-credentials@v4
+  gate:
+    name: Gates staging -> prod
+    needs: prepare
+    if: inputs.environment == 'prod'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: read
+    env:
+      TAG: ${{ needs.prepare.outputs.tag }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: "Gate 1: Deployment + Smoke-Tests + Umgebungspruefungen auf staging bestanden"
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -qx "staging-report-$VERSION.md"; then
+            echo "staging-Report vorhanden."
+          else
+            echo "::error::Kein staging-report-$VERSION.md am Release $TAG - der Release hat staging (noch) nicht erfolgreich durchlaufen"; exit 1
+          fi
+
+      - name: "Gate 2: Abnahme auf staging bestanden (Testprotokoll)"
+        run: |
+          F="docs/abnahme/$TAG.md"
+          if ! git show "origin/main:$F" > abnahme.md 2>/dev/null; then
+            echo "::error::Kein Abnahmeprotokoll $F auf main - Abnahme noch nicht durchgefuehrt"; exit 1
+          fi
+          RESULT=$(grep -iE '^\*\*Ergebnis:\*\*' abnahme.md | head -1)
+          echo "$RESULT"
+          if echo "$RESULT" | grep -qi 'abgelehnt'; then
+            echo "::error::Release $TAG wurde bei der Abnahme ABGELEHNT - darf nicht nach prod (auch nicht manuell)"; exit 1
+          fi
+          echo "$RESULT" | grep -qi 'bestanden' || { echo "::error::Abnahmeprotokoll ohne Ergebnis 'bestanden'"; exit 1; }
+
+      - name: "Gate 3: keine offenen Fehler mit Schweregrad hoch"
+        run: |
+          N=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --label "schweregrad:hoch" --json number --jq 'length' 2>/dev/null || echo 0)
+          echo "Offene Issues mit schweregrad:hoch: $N"
+          [ "$N" = "0" ] || { echo "::error::$N offene Fehler mit Schweregrad hoch"; exit 1; }
+
+      - name: Links fuer die freigebende Person
+        run: |
+          {
+            echo "### Freigabe $TAG nach prod"
+            echo "Alle Gates bestanden. Bitte vor der Freigabe pruefen:"
+            echo "- Testprotokoll der Abnahme: https://github.com/$GITHUB_REPOSITORY/blob/main/docs/abnahme/$TAG.md"
+            echo "- staging-Report (Smoke-Tests, Umgebungspruefungen): https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG"
+            echo "- Aenderungen: https://github.com/$GITHUB_REPOSITORY/blob/$TAG/CHANGELOG.md"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    name: Deploy ${{ needs.prepare.outputs.tag }} -> ${{ inputs.environment }}
+    needs: [prepare, gate]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && (needs.gate.result == 'success' || needs.gate.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    # Freigabe (Required Reviewers) und Tag-Regel kommen aus dem GitHub Environment.
+    # Variablen (INSTANCE_ID, Buckets, URLs) sind pro Environment gesetzt - nichts ist hier verdrahtet.
+    environment:
+      name: ${{ inputs.environment }}
+      url: ${{ vars.FRONTEND_URL }}
+    # Nie zwei Deployments in DIESELBE Umgebung; staging und prod duerfen parallel laufen.
+    concurrency:
+      group: deploy-${{ inputs.environment }}
+      cancel-in-progress: false
+    permissions:
+      contents: write   # staging-Report als Release-Asset anhaengen
+    env:
+      TAG: ${{ needs.prepare.outputs.tag }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      ENVIRONMENT: ${{ inputs.environment }}
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      INSTANCE_ID: ${{ vars.INSTANCE_ID }}
+      ARTIFACTS_BUCKET: ${{ vars.ARTIFACTS_BUCKET }}
+      FRONTEND_BUCKET: ${{ vars.FRONTEND_BUCKET }}
+      FRONTEND_URL: ${{ vars.FRONTEND_URL }}
+      VERSION_URL: ${{ vars.VERSION_URL }}
+      REPORT: report-${{ inputs.environment }}.md
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # alle Tags fuer die Aenderungserkennung
+
+      - name: Check environment configuration
+        run: |
+          for v in AWS_REGION INSTANCE_ID ARTIFACTS_BUCKET FRONTEND_BUCKET FRONTEND_URL VERSION_URL; do
+            [ -n "${!v}" ] || { echo "::error::Variable $v fehlt im Environment '$ENVIRONMENT'"; exit 1; }
+          done
+          echo "Ziel: $ENVIRONMENT  Instanz: $INSTANCE_ID  Frontend: $FRONTEND_URL"
+
+      - uses: aws-actions/configure-aws-credentials@v4
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
           aws-region: ${{ vars.AWS_REGION }}
 
-      - name: Check credentials are still valid
+      - name: Check AWS credentials are still valid
         run: |
           if ! aws sts get-caller-identity --query Arn --output text >/dev/null; then
             {
               echo "### AWS-Credentials ungueltig oder abgelaufen"
-              echo "Learner Lab starten, neue Werte aus *AWS Details* in die GitHub Secrets"
-              echo "AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY / AWS_SESSION_TOKEN eintragen und"
-              echo "danach **Deploy** per *Run workflow* mit Tag \`$TAG\` erneut starten."
+              echo "Learner Lab starten, die drei Werte aus *AWS Details* in die Repository-Secrets"
+              echo "AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY / AWS_SESSION_TOKEN eintragen,"
+              echo "dann diesen Lauf mit *Re-run failed jobs* wiederholen."
             } >> "$GITHUB_STEP_SUMMARY"
-            echo "::error::AWS-Credentials abgelaufen - siehe Job Summary"
-            exit 1
+            echo "::error::AWS-Credentials abgelaufen - siehe Job Summary"; exit 1
           fi
-          echo "AWS-Credentials gueltig."
 
-  backend:
-    name: Deploy Backend
-    needs: preflight
-    if: inputs.deploy_backend
-    runs-on: ubuntu-latest
-    environment:
-      name: staging
-      url: ${{ vars.VERSION_URL }}
-    env:
-      VERSION: ${{ needs.preflight.outputs.version }}
-      INSTANCE_ID: ${{ vars.INSTANCE_ID }}
-      ARTIFACTS_BUCKET: ${{ vars.ARTIFACTS_BUCKET }}
-      VERSION_URL: ${{ vars.VERSION_URL }}
-    steps:
-      - name: Download release jar (not rebuilt)
+      - name: Detect changes against the version running in ${{ inputs.environment }}
+        id: detect
+        env:
+          FORCE: ${{ inputs.force }}
         run: |
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
-            -p "tictactest-$VERSION.jar" -p checksums.txt
-          sha256sum --check --ignore-missing checksums.txt
+          RB=$(curl -fsS --max-time 10 "$VERSION_URL" | tr -d '[:space:]' || true)
+          RF=$(curl -fsS --max-time 10 "$FRONTEND_URL/version.txt" | tr -d '[:space:]' || true)
+          echo "running_backend=$RB" >> "$GITHUB_OUTPUT"
+          echo "running_frontend=$RF" >> "$GITHUB_OUTPUT"
+          if [ "$FORCE" = "true" ]; then
+            echo "backend=true" >> "$GITHUB_OUTPUT"; echo "frontend=true" >> "$GITHUB_OUTPUT"
+            echo "force: beide Teile werden deployt"
+          else
+            bash scripts/detect-changes.sh "$TAG" "$RB" "$RF" >> "$GITHUB_OUTPUT"
+          fi
+          cat "$GITHUB_OUTPUT"
 
-      - uses: aws-actions/configure-aws-credentials@v4
-        with:
-          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
-          aws-region: ${{ vars.AWS_REGION }}
-
-      - name: Upload jar to private artifacts bucket
+      - name: Download release assets (not rebuilt)
         run: |
-          aws s3 cp --only-show-errors "tictactest-$VERSION.jar" \
-            "s3://$ARTIFACTS_BUCKET/backend/$VERSION/tictactest-$VERSION.jar"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" -p checksums.txt -D rel
+          [ "${{ steps.detect.outputs.backend }}" = "true" ] && gh release download "$TAG" --repo "$GITHUB_REPOSITORY" -p "tictactest-$VERSION.jar" -D rel
+          [ "${{ steps.detect.outputs.frontend }}" = "true" ] && gh release download "$TAG" --repo "$GITHUB_REPOSITORY" -p "tictactest-frontend-$VERSION.zip" -D rel
+          cd rel && sha256sum --check --ignore-missing checksums.txt
 
-      - name: Activate version on instance (SSM)
+      - name: Deploy backend
+        if: steps.detect.outputs.backend == 'true'
         run: |
-          CMD_ID=$(aws ssm send-command \
-            --instance-ids "$INSTANCE_ID" \
-            --document-name AWS-RunShellScript \
-            --comment "TicTacTest deploy $TAG" \
+          aws s3 cp --only-show-errors "rel/tictactest-$VERSION.jar" "s3://$ARTIFACTS_BUCKET/backend/$VERSION/tictactest-$VERSION.jar"
+          CMD_ID=$(aws ssm send-command --instance-ids "$INSTANCE_ID" --document-name AWS-RunShellScript \
+            --comment "TicTacTest deploy $TAG -> $ENVIRONMENT" \
             --parameters "commands=[\"/usr/local/bin/tictactest-deploy $VERSION\"]" \
             --query Command.CommandId --output text)
-          echo "SSM command: $CMD_ID"
           aws ssm wait command-executed --command-id "$CMD_ID" --instance-id "$INSTANCE_ID" || true
           aws ssm get-command-invocation --command-id "$CMD_ID" --instance-id "$INSTANCE_ID" \
             --query '[Status, StandardOutputContent, StandardErrorContent]' --output text
-          STATUS=$(aws ssm get-command-invocation --command-id "$CMD_ID" --instance-id "$INSTANCE_ID" \
-            --query Status --output text)
-          [ "$STATUS" = "Success" ] || { echo "::error::Deployment auf der Instanz fehlgeschlagen ($STATUS)"; exit 1; }
+          STATUS=$(aws ssm get-command-invocation --command-id "$CMD_ID" --instance-id "$INSTANCE_ID" --query Status --output text)
+          [ "$STATUS" = "Success" ] || { echo "::error::Backend-Deployment auf der Instanz fehlgeschlagen ($STATUS)"; exit 1; }
 
-      - name: Verify running version
+      - name: Deploy frontend (keep config.js from infrastructure)
+        if: steps.detect.outputs.frontend == 'true'
         run: |
-          for i in $(seq 1 24); do
-            RUNNING=$(curl -fsS --max-time 5 "$VERSION_URL" || true)
-            echo "Versuch $i: laeuft='$RUNNING' erwartet='$VERSION'"
-            [ "$RUNNING" = "$VERSION" ] && { echo "Backend $VERSION laeuft." >> "$GITHUB_STEP_SUMMARY"; exit 0; }
-            sleep 5
-          done
-          echo "::error::Backend meldet nach 2 Minuten nicht Version $VERSION"
-          exit 1
-
-  frontend:
-    name: Deploy Frontend
-    needs: preflight
-    if: inputs.deploy_frontend
-    runs-on: ubuntu-latest
-    environment:
-      name: staging
-      url: ${{ vars.FRONTEND_URL }}
-    env:
-      VERSION: ${{ needs.preflight.outputs.version }}
-      FRONTEND_BUCKET: ${{ vars.FRONTEND_BUCKET }}
-      FRONTEND_URL: ${{ vars.FRONTEND_URL }}
-    steps:
-      - name: Download release frontend archive (not rebuilt)
-        run: |
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
-            -p "tictactest-frontend-$VERSION.zip" -p checksums.txt
-          sha256sum --check --ignore-missing checksums.txt
-          mkdir site && unzip -q "tictactest-frontend-$VERSION.zip" -d site
-          # Lokale Default-Konfiguration nie hochladen - config.js gehoert der Infrastruktur
+          mkdir site && unzip -q "rel/tictactest-frontend-$VERSION.zip" -d site
           rm -f site/config.js
-          # unzip behaelt die Zeitstempel aus dem Release-Build. "aws s3 sync" laedt nur hoch, wenn
-          # Groesse ODER (neuerer) Zeitstempel abweichen -> bei Rollback (aeltere Dateien, z. B. version.txt
-          # "1.2.0" vs "1.4.0" gleich gross) wuerde sonst nichts ersetzt. Daher alle Dateien "jetzt" stempeln.
-          find site -type f -exec touch {} +
+          find site -type f -exec touch {} +   # sonst ueberspringt s3 sync gleich grosse "aeltere" Dateien
+          aws s3 sync site/ "s3://$FRONTEND_BUCKET/" --delete --exclude config.js --cache-control "no-cache" --only-show-errors
 
-      - uses: aws-actions/configure-aws-credentials@v4
+      - name: Expected versions after deployment
+        id: exp
+        if: ${{ !cancelled() && steps.detect.outcome == 'success' }}
+        run: |
+          B=${{ steps.detect.outputs.running_backend }}; F=${{ steps.detect.outputs.running_frontend }}
+          [ "${{ steps.detect.outputs.backend }}" = "true" ] && B=$VERSION
+          [ "${{ steps.detect.outputs.frontend }}" = "true" ] && F=$VERSION
+          echo "backend=$B" >> "$GITHUB_OUTPUT"; echo "frontend=$F" >> "$GITHUB_OUTPUT"
+          {
+            echo "## Deployment-Report: $TAG -> $ENVIRONMENT"
+            echo
+            echo "| | Backend | Frontend |"
+            echo "|---|---|---|"
+            echo "| vorher | ${{ steps.detect.outputs.running_backend }} | ${{ steps.detect.outputs.running_frontend }} |"
+            echo "| deployt | ${{ steps.detect.outputs.backend }} | ${{ steps.detect.outputs.frontend }} |"
+            echo "| nachher (erwartet) | $B | $F |"
+            echo
+            echo "Lauf: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID (Versuch $GITHUB_RUN_ATTEMPT)"
+            echo
+          } > "$REPORT"
+
+      - name: Smoke-Tests
+        id: smoke
+        if: ${{ !cancelled() && steps.exp.outcome == 'success' }}
+        run: bash scripts/smoke-test.sh "$FRONTEND_URL" "$VERSION_URL" "${{ steps.exp.outputs.backend }}" "${{ steps.exp.outputs.frontend }}" "$REPORT"
+
+      - name: Same artifact as released (checksum of running jar)
+        if: ${{ !cancelled() && steps.exp.outcome == 'success' }}
+        run: |
+          B=${{ steps.exp.outputs.backend }}
+          gh release download "v$B" --repo "$GITHUB_REPOSITORY" -p checksums.txt -O expected-checksums.txt --clobber
+          EXPECTED=$(awk -v f="tictactest-$B.jar" '$2==f{print $1}' expected-checksums.txt)
+          CMD_ID=$(aws ssm send-command --instance-ids "$INSTANCE_ID" --document-name AWS-RunShellScript \
+            --comment "TicTacTest checksum (read-only)" \
+            --parameters 'commands=["sha256sum /opt/tictactest/current/tictactest.jar"]' \
+            --query Command.CommandId --output text)
+          aws ssm wait command-executed --command-id "$CMD_ID" --instance-id "$INSTANCE_ID" || true
+          ACTUAL=$(aws ssm get-command-invocation --command-id "$CMD_ID" --instance-id "$INSTANCE_ID" --query StandardOutputContent --output text | awk '{print $1}')
+          {
+            echo "### Artefakt"
+            echo
+            echo "| | SHA-256 |"
+            echo "|---|---|"
+            echo "| Release v$B (checksums.txt) | \`$EXPECTED\` |"
+            echo "| laeuft auf $ENVIRONMENT | \`$ACTUAL\` |"
+            echo
+          } >> "$REPORT"
+          [ -n "$EXPECTED" ] && [ "$EXPECTED" = "$ACTUAL" ] || { echo "::error::Laufendes Jar entspricht nicht dem Release v$B"; exit 1; }
+          echo "Jar auf $ENVIRONMENT == Release v$B ($ACTUAL)"
+
+      - name: Umgebungspruefungen
+        id: checks
+        if: ${{ !cancelled() && steps.exp.outcome == 'success' }}
+        run: bash scripts/env-checks.sh "$ENVIRONMENT" "$FRONTEND_URL" "$VERSION_URL" "$REPORT" "junit-env-$ENVIRONMENT.xml"
+
+      - name: Publish report (job summary + artifact)
+        if: ${{ !cancelled() && steps.exp.outcome == 'success' }}
+        run: |
+          RESULT="bestanden"; [ "${{ job.status }}" = "success" ] || RESULT="FEHLGESCHLAGEN"
+          echo "**Ergebnis:** $RESULT" >> "$REPORT"
+          cat "$REPORT" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.exp.outcome == 'success' }}
         with:
-          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          aws-region: ${{ vars.AWS_REGION }}
-          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          name: testreport-${{ inputs.environment }}-${{ needs.prepare.outputs.tag }}
+          path: |
+            report-${{ inputs.environment }}.md
+            junit-env-${{ inputs.environment }}.xml
 
-      - name: Sync to S3 (remove deleted files, keep config.js)
+      - name: Mark release as passed on staging (Gate 1 for prod)
+        if: success() && inputs.environment == 'staging'
         run: |
-          aws s3 sync site/ "s3://$FRONTEND_BUCKET/" --delete \
-            --exclude config.js --cache-control "no-cache" --only-show-errors
-          aws s3api head-object --bucket "$FRONTEND_BUCKET" --key config.js >/dev/null \
-            || { echo "::error::config.js fehlt im Bucket - tofu apply ausfuehren"; exit 1; }
-
-      - name: Verify served frontend version
-        run: |
-          for i in $(seq 1 12); do
-            SERVED=$(curl -fsS --max-time 5 "$FRONTEND_URL/version.txt" || true)
-            echo "Versuch $i: ausgeliefert='$SERVED' erwartet='$VERSION'"
-            [ "$SERVED" = "$VERSION" ] && { echo "Frontend $VERSION wird ausgeliefert." >> "$GITHUB_STEP_SUMMARY"; exit 0; }
-            sleep 5
-          done
-          echo "::error::Frontend liefert nicht Version $VERSION aus"
-          exit 1
+          cp "$REPORT" "staging-report-$VERSION.md"
+          gh release upload "$TAG" "staging-report-$VERSION.md" --clobber --repo "$GITHUB_REPOSITORY"
