@@ -577,7 +577,7 @@ Schritt für Schritt:
 | 2b | **Überspringen** v1.8.0 (Korrektur + Frontend) | [Release + staging](https://github.com/MrCodeBS/450-tictactest-mvk/actions/runs/49754674418), [Abnahme](abnahme/v1.8.0.md), [prod (freigegeben)](https://github.com/MrCodeBS/450-tictactest-mvk/actions/runs/49755473101) | 1.7.0/1.6.0 → 1.8.0/1.8.0 | 1.6.0/1.6.0 → **1.8.0/1.8.0** (beide Teile, Vergleich mit 1.6.0) |
 | 3 | **Fehlgeschlagenes Gate** v1.9.0 (Frontend absichtlich ohne `config.js`) | [Release: Smoke-Test rot](https://github.com/MrCodeBS/450-tictactest-mvk/actions/runs/49769099008), [prod-Versuch: Gate 1 rot](https://github.com/MrCodeBS/450-tictactest-mvk/actions/runs/49769599670) | 1.8.0/1.8.0 → 1.8.0/**1.9.0 (kaputt)** | **1.8.0/1.8.0 unverändert** |
 | 4 | **Hotfix** v1.8.1 (Ctrl+D-Absturz) während v1.10.0 auf staging in Abnahme und WIP auf `main` | [v1.10.0 → staging](https://github.com/MrCodeBS/450-tictactest-mvk/actions/runs/49769783835), [v1.8.1 → staging](https://github.com/MrCodeBS/450-tictactest-mvk/actions/runs/49772702183), [Abnahme](abnahme/v1.8.1.md), [v1.8.1 → prod (freigegeben)](https://github.com/MrCodeBS/450-tictactest-mvk/actions/runs/49778793385), [v1.11.0 → staging](https://github.com/MrCodeBS/450-tictactest-mvk/actions/runs/49779317638) | 1.8.0/1.10.0 → 1.8.1/1.10.0 → **1.8.1/1.11.0** (v1.11.0: Backend-Code = 1.8.1 inkl. Fix, daher nicht neu deployt) | 1.8.0/1.8.0 → **1.8.1/1.8.0** (nur Backend) |
-| 5 | **Rollback** prod auf frühere freigegebene Version | siehe unten | – | – |
+| 5 | **Rollback** prod 1.8.1 → v1.8.0 (freigegeben, Abnahme bestanden), danach wieder vorwärts auf v1.8.1 | [Rollback v1.8.0 → prod](https://github.com/MrCodeBS/450-tictactest-mvk/actions/runs/49829760581) (Versuch 1: Token abgelaufen, Versuch 2 grün), [wieder v1.8.1 → prod](https://github.com/MrCodeBS/450-tictactest-mvk/actions/runs/49838483188) | unverändert 1.8.1/1.11.0 | 1.8.1/1.8.0 → **1.8.0/1.8.0** (nur Backend) → 1.8.1/1.8.0 |
 
 **Dieselbe Datei auf staging und prod (Fall 1):**
 
@@ -594,6 +594,8 @@ Ebenso v1.8.0 (`9dd36867…fe674`) und v1.8.1 (`e2cf8e12…bcdd6`) – jeweils s
 Fix mit `IllegalStateException: No input available` fehl. Auf prod 1.8.0 zeigte Ctrl+D einen Java-Stacktrace im
 Browser, auf 1.8.1 „Eingabe beendet - Partie abgebrochen.“ Der Fix ist mit dem Merge
 `Merge branch 'hotfix/1.8'` auf `main` und in v1.11.0 enthalten.
+
+**Rollback (Fall 5):** Über denselben Weg wie eine Promotion (Run workflow vom Tag v1.8.0, prod). Die Gates liessen v1.8.0 zu, weil die Version auf staging bestanden hatte und abgenommen war. Die Änderungserkennung verglich mit der laufenden Version 1.8.1 und setzte nur das Backend zurück; das Frontend ist zwischen 1.8.0 und 1.8.1 gleich. Der erste Versuch scheiterte vor jedem Deployment mit *The security token included in the request is expired* – freigegeben wurde, bevor die Secrets erneuert waren (Fall aus 9.5). Nach dem Erneuern: *Re-run failed jobs* → grün. Ausserdem gezeigt: Nach dem Ende der Lab-Session (Instanzen gestoppt) und dem Neustart liefen staging und prod ohne Eingriff mit denselben Versionen weiter.
 
 **Push auf main deployt nichts:** Die Commits auf `main` (z. B. WIP-Rangliste, Abnahmeprotokolle) haben nur CI
 gestartet, keinen Deploy-Lauf – die Deploy-Läufe stammen ausschliesslich von Tags und „Run workflow“.
