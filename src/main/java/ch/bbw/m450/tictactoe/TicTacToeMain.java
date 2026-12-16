@@ -15,7 +15,12 @@ public class TicTacToeMain {
 
 	public static void main(String[] args) {
 		System.out.println("TicTacTest " + version() + " - du bist X, der Computer O.");
-		play(new HumanPlayer(), new PerfectPlayer());
+		try {
+			play(new HumanPlayer(), new PerfectPlayer());
+		} catch (HumanPlayer.NoMoreInputException e) {
+			// Hotfix 1.8.1: Eingabeende (Ctrl+D) beendet die Partie ohne Stacktrace
+			System.out.println("Eingabe beendet - Partie abgebrochen.");
+		}
 	}
 
 	/**

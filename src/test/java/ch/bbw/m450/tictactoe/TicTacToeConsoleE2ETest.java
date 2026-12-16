@@ -1,6 +1,7 @@
 package ch.bbw.m450.tictactoe;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 
 import java.util.concurrent.TimeUnit;
 
@@ -17,6 +18,16 @@ import ch.bbw.m450.tictactoe.players.HumanPlayer;
 
 @Timeout(value = 5, unit = TimeUnit.SECONDS)
 class TicTacToeConsoleE2ETest {
+
+    @Test
+    @StdIo({"4"})
+    @DisplayName("E2E (Regression Hotfix 1.8.1): Eingabeende (Ctrl+D) beendet das Spiel ohne Absturz")
+    void e2e_endOfInputEndsGameGracefully(StdIn in, StdOut out) {
+        // Nach einem Zug schliesst der Spieler die Eingabe (Ctrl+D in der Web-Konsole).
+        // Vorher: IllegalStateException + Stacktrace im Browser. Erwartet: freundliche Meldung.
+        assertThatCode(() -> TicTacToeMain.main(new String[0])).doesNotThrowAnyException();
+        assertThat(out.capturedLines()).anyMatch(line -> line.contains("Eingabe beendet"));
+    }
 
     @Test
     @StdIo({"4"})
