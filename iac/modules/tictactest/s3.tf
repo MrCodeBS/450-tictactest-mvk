@@ -89,7 +89,9 @@ resource "aws_s3_object" "frontend_config" {
     // Von OpenTofu generiert - nicht von Hand aendern, wird beim Frontend-Deployment nicht ueberschrieben.
     window.TICTACTEST_CONFIG = {
       consoleUrl: "http://${aws_eip.tictactest.public_dns}/",
-      versionUrl: "http://${aws_eip.tictactest.public_dns}/version.txt"
+      versionUrl: "http://${aws_eip.tictactest.public_dns}/version.txt",
+      environment: "${var.environment}",
+      showBanner: ${var.environment == "prod" ? "false" : "true"}
     };
   EOT
 }
