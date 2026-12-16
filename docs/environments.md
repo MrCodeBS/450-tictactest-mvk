@@ -6,14 +6,14 @@
 
 Legende in diesem Dokument: ✅ **umgesetzt** · 📝 **nur konzeptionell** (noch nicht gebaut, gilt als Regel bzw. Ziel)
 
-## Stand heute (9. Dezember 2026)
+## Stand heute (16. Dezember 2026)
 
 | Umgebung | Wo | URL | Version (Backend / Frontend) |
 |---|---|---|---|
 | **dev** | Devcontainer / lokal | `localhost` | lokaler Build |
 | **CI** | GitHub Actions, kurzlebig | – | jeder Push |
-| **staging** | AWS, `iac/envs/staging` | <http://tictactest-staging-buckets-frontend-xpju9zedatl9.s3-website-us-east-1.amazonaws.com> | 1.4.0 / 1.5.0 |
-| **prod** | AWS, `iac/envs/prod` | <http://tictactest-prod-buckets-frontend-6aa57w3kiuhm.s3-website-us-east-1.amazonaws.com> | 1.4.0 / 1.5.0 |
+| **staging** | AWS, `iac/envs/staging` | <http://tictactest-staging-buckets-frontend-xpju9zedatl9.s3-website-us-east-1.amazonaws.com> | siehe Versionsabfrage |
+| **prod** | AWS, `iac/envs/prod` | <http://tictactest-prod-buckets-frontend-6aa57w3kiuhm.s3-website-us-east-1.amazonaws.com> | siehe Versionsabfrage |
 
 ---
 
@@ -91,18 +91,18 @@ Ja: Prototypen, Lernprojekte, interne Tools mit wenigen Nutzenden, Demos – üb
 | **Wer benutzt die Umgebung?** | jede:r Entwickler:in für sich | Team, Tester:innen, Lehrperson (Abnahme) | Spielerinnen und Spieler |
 | **Wo läuft sie?** | Devcontainer, lokal (ttyd lokal, `python -m http.server`) | AWS, `iac/envs/staging` (bestehende Umgebung übernommen) ✅ | AWS, `iac/envs/prod` (neu) ✅ |
 | **Was wird deployt?** | lokaler Build (`gradlew jar`) bzw. Dateien aus `frontend/` | **Release-Artefakt** (Jar + Frontend-Zip aus dem GitHub-Release) ✅ | **dasselbe** Release-Artefakt, das auf staging abgenommen wurde ✅ (heute von Hand) |
-| **Was löst ein Deployment aus?** | die Entwicklerin selbst (manuell) | ein Release (Tag `v*`) ✅ | manuelle Promotion nach bestandener Abnahme (Freigabe-Knopf) 📝 Auftrag 324-3 |
+| **Was löst ein Deployment aus?** | die Entwicklerin selbst (manuell) | ein Release (Tag `v*`) ✅ | manuelle Promotion: Run workflow vom Release-Tag, Gates + Freigabe ✅ (324-3) |
 | **Debug-Ausgaben, Fehlermeldungen, Log-Level** | alles, Stacktraces in der Konsole | wie prod, zusätzlich ausführlichere Logs (INFO/DEBUG) im Journal erlaubt 📝 | nur WARN/INFO; keine Stacktraces oder internen Infos nach aussen (`server_tokens off` ✅) 📝 |
 | **Daten** (falls Spielstände/Rangliste) | Testdaten, dürfen jederzeit verloren gehen, kein Backup | Testdaten bzw. anonymisierte Kopie, dürfen zurückgesetzt werden, kein Backup | echte Daten, dürfen **nicht** verloren gehen: tägliches Backup, S3-Versioning, Wiederherstellung getestet 📝 |
-| **Zugriff** (App, Logs, Shell) | nur die Entwicklerin | App: Team + Tester:innen; Logs/Shell: Team über SSM ✅ | App: alle; Logs: Betrieb; Shell nur im Notfall über SSM, **kein** SSH ✅ (Port 22 zu); Deploy nur nach Freigabe 📝 |
+| **Zugriff** (App, Logs, Shell) | nur die Entwicklerin | App: Team + Tester:innen; Logs/Shell: Team über SSM ✅ | App: alle; Logs: Betrieb; Shell nur im Notfall über SSM, **kein** SSH ✅ (Port 22 zu); Deploy nur nach Freigabe ✅ |
 | **Grösse der Infrastruktur** | Laptop | t2.micro, **gleich wie prod** (Produktionsnähe) ✅ | t2.micro ✅; real: grösser bzw. mehrere Instanzen hinter Load Balancer 📝 |
 | **Darf jederzeit abgebaut werden?** | ja | ja, nach Absprache im Team (im Isolationstest gemacht ✅) | **nein** – Schutz gegen versehentliches `destroy` 📝 |
-| **Woran erkennt man die Umgebung?** | URL `localhost`, Frontend-Version `dev` | Namen `tictactest-staging-…`, Tag `Environment=staging` ✅, URL enthält `staging` ✅; Hinweis „STAGING“ im Frontend 📝 | Namen `tictactest-prod-…`, Tag `Environment=prod` ✅, URL enthält `prod` ✅ |
+| **Woran erkennt man die Umgebung?** | URL `localhost`, Frontend-Version `dev` | Namen `tictactest-staging-…`, Tag `Environment=staging` ✅, URL enthält `staging` ✅; Hinweis „STAGING“ im Frontend aus `config.js` ✅ | Namen `tictactest-prod-…`, Tag `Environment=prod` ✅, URL enthält `prod` ✅ |
 | *eigene Zeile:* **OpenTofu-State** | keiner | `iac/envs/staging/terraform.tfstate`, lokal ✅ | `iac/envs/prod/terraform.tfstate`, getrennt ✅; real: Remote-Backend mit Locking 📝 |
 | *eigene Zeile:* **Secrets / Zugangsdaten** | keine bzw. eigene | Learner-Lab-Credentials als Repository-Secret (gleiches Konto) ✅ | gleiche Credentials (Lab-Einschränkung) ✅; real: eigenes Konto / eigene OIDC-Rolle 📝 |
 | *eigene Zeile:* **Kosten / Laufzeit** | gratis | Instanz stoppen, wenn nicht gearbeitet wird | läuft während der Abgabe; im Lab sonst ebenfalls stoppen |
-| *eigene Zeile:* **Prüfung nach Deployment** | manuell | Smoke-Test auf der Instanz + Versionsprüfung ✅ | gleich ✅ + Monitoring/Alarm 📝 |
-| *eigene Zeile:* **Wer darf deployen?** | jede:r | Pipeline (automatisch bei Tag) ✅ | nur nach Freigabe durch Required Reviewer (GitHub Environment `prod`) 📝 Auftrag 324-3 |
+| *eigene Zeile:* **Prüfung nach Deployment** | manuell | Smoke-Test auf der Instanz, Smoke-Tests von aussen, Prüfsumme, Umgebungsprüfungen ✅ | Smoke-Tests, Prüfsumme, Umgebungsprüfungen ✅ + Monitoring/Alarm 📝 |
+| *eigene Zeile:* **Wer darf deployen?** | jede:r | Pipeline (automatisch bei Tag) ✅ | nur nach Gates + Freigabe durch Required Reviewer (GitHub Environment `prod`, nur Tags `v*`) ✅ |
 
 ### Vergleich mit einer anderen Gruppe
 
@@ -130,8 +130,8 @@ Ja: Prototypen, Lernprojekte, interne Tools mit wenigen Nutzenden, Demos – üb
 
 - ✅ Unterschiedliche, sprechende Namen und URLs (`…-staging-…` vs. `…-prod-…`), Tag `Environment`.
 - ✅ Getrennte Verzeichnisse und States: `tofu` wirkt nur auf das Verzeichnis, in dem man steht.
-- 📝 Sichtbarer Hinweis „STAGING“ im Frontend (aus `config.js`).
-- 📝 Pipeline: prod nur über einen eigenen, freigabepflichtigen Job (GitHub Environment `prod` mit Required Reviewers).
+- ✅ Sichtbarer Hinweis „STAGING“ im Frontend (aus `config.js`, geprüft in den Umgebungsprüfungen).
+- ✅ Pipeline: prod nur über Gates + Freigabe (GitHub Environment `prod` mit Required Reviewers, nur Tags `v*`); die Umgebungsprüfungen kontrollieren, dass `config.js` zur Umgebung gehört.
 - 📝 Im echten Betrieb: getrennte AWS-Konten bzw. Rollen pro Umgebung – mit staging-Credentials kann man prod gar nicht erreichen.
 
 ---
@@ -380,8 +380,8 @@ Beim Neuaufbau hat staging die Übernahme-Ausnahme verloren: Der Stack heisst je
 | Keine Zugangsdaten/State im Repo | ✅ `*.tfstate`, `*.tfvars` in `.gitignore`; Credentials nur lokal bzw. als GitHub Secret |
 | Kosten | Zwei t2.micro laufen parallel → Instanzen stoppen, wenn nicht gearbeitet wird |
 
-### 7.4 Offen (nächste Aufträge)
+### 7.4 Weiterführung (324-2 Teil 4, 324-3)
 
-- 324-2 Teil 4: GitHub Environments `staging`/`prod` mit Environment Variables (heute: Repository Variables = staging; Deploy-Job nutzt bereits `environment: staging`).
-- 324-2 Teil 5 (optional): STAGING-Banner, `prevent_destroy` für prod, kein SSH auf prod (bereits so), S3-Versioning für prod.
-- 324-3: Promotion-Workflow nach prod mit Freigabe, Hotfix-Weg in der Pipeline, Änderungserkennung gegen die laufende Version.
+- **324-2 Teil 4 erledigt**: GitHub Environments `staging` und `prod` mit gleichnamigen Environment Variables, Deploy-Job mit `environment:`, Demo-Workflow `env-demo.yml`, Skript `iac/update-github-env.sh` – siehe [deployment.md 9.3](deployment.md#93-github-environments-variablen-und-secrets-324-2-teil-4).
+- **324-2 Teil 5 (optional) teilweise**: STAGING-Hinweis aus `config.js` ✅, kein SSH auf prod ✅ (Port 22 zu, geprüft in `env-checks.sh`), keine Versionsnummer von nginx ✅. Nicht umgesetzt: `prevent_destroy` nur für prod (im Modul nicht per Variable steuerbar – ginge nur über einen eigenen Ressourcen-Block im prod-Root-Modul), S3-Versioning für prod.
+- **324-3 erledigt**: Promotion mit Gates und Freigabe, Hotfix-Weg, Rollback, Nachweis – siehe [deployment.md 9](deployment.md#9-zwei-umgebungen-staging-und-prod-aufträge-324-2-teil-4-und-324-3).

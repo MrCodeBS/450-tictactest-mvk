@@ -12,6 +12,7 @@
 6. [Automatisches Deployment (Auftrag 3, Teile 2–5)](#6-automatisches-deployment-auftrag-3-teile-25)
 7. [Nachweis der Trennung (Auftrag 3, Teil 6)](#7-nachweis-der-trennung-auftrag-3-teil-6)
 8. [Reflexion und Promotion-Strategie (Auftrag 3, Teil 7)](#8-reflexion-und-promotion-strategie-auftrag-3-teil-7)
+9. [Zwei Umgebungen: staging und prod (324-2 Teil 4, 324-3)](#9-zwei-umgebungen-staging-und-prod-aufträge-324-2-teil-4-und-324-3)
 
 ---
 
@@ -409,6 +410,193 @@ Umgebung als Input (`environment: ${{ inputs.environment }}`) und `concurrency: 
 - **Prüfung vor der nächsten Umgebung**: Versions-Check und Smoke-Test (haben wir), zusätzlich **End-to-End-Tests** gegen die laufende Umgebung (z. B. Playwright: Seite laden, im Terminal eine Partie spielen, Ergebnis prüfen) und Monitoring ohne Fehler über eine gewisse Zeit.
 - **Wer darf nach prod?** GitHub Environment `production` mit **Required Reviewers** (z. B. Lehrperson/Teamlead), optional *Wait timer* und *Deployment branches/tags* nur `v*`. Die prod-Credentials sind nur im Environment hinterlegt und damit nur nach Freigabe nutzbar.
 - **Änderungserkennung bei mehreren Umgebungen**: „seit dem letzten Release“ reicht dann nicht mehr, weil Umgebungen unterschiedlich weit hinterherhinken (staging hat v1.5, prod noch v1.3; v1.4 war nur Frontend, v1.5 nur Backend → prod braucht **beides**). Der Vergleich muss gegen die **in der Zielumgebung laufende Version** erfolgen: Versionen über `/version.txt` bzw. `version.txt` im Bucket abfragen (oder in einem Deployment-Record/GitHub Deployments API) und `git diff <deployed-tag>..<neuer-tag>` pro Teil berechnen. Einfacher und robuster ist bei Promotion oft: immer **beide** Teile deployen (idempotent, gleiche Artefakte), und die Änderungserkennung nur als Optimierung nutzen.
+
+---
+
+## 9. Zwei Umgebungen: staging und prod (Aufträge 324-2 Teil 4 und 324-3)
+
+> Ab hier gilt der aktuelle Stand mit zwei Umgebungen. Abschnitte 1–8 beschreiben die Web-App-Aufträge
+> (damals eine Umgebung). Umgebungskonzept, Szenarien und Regeln: [environments.md](environments.md),
+> Gates: [Testkonzept 9.2](../testkonzept.md#92-promotion-regeln-dev--staging--prod).
+
+### 9.1 Ablauf der Pipeline
+
+```mermaid
+flowchart LR
+  tag["Tag v* (main oder hotfix/*)"] --> rel["release.yml<br/>Tests, Jar + Frontend-Zip + checksums<br/>(einmal gebaut)"]
+  rel -->|"automatisch"| stg["deploy.yml → staging<br/>Änderungen ggü. laufender Version<br/>Smoke-Tests, Prüfsumme, Umgebungsprüfungen"]
+  stg -->|"bestanden"| rep["staging-report-X.Y.Z.md<br/>am Release (Gate 1)"]
+  abn["Abnahme auf staging<br/>docs/abnahme/vX.Y.Z.md (Gate 2)"] --> run
+  rep --> run["Run workflow<br/>Use workflow from: Tag vX.Y.Z<br/>Umgebung: prod"]
+  run --> gate{"Gate-Job<br/>1 staging-Report<br/>2 Abnahme bestanden<br/>3 keine schweregrad:hoch"}
+  gate -->|"alle bestanden"| appr{"Freigabe<br/>Required Reviewer<br/>(Environment prod)"}
+  gate -->|"eins fehlt"| stop["Workflow rot<br/>prod unverändert"]
+  appr --> prod["deploy.yml → prod<br/>gleiche Artefakte<br/>Smoke-Tests, Prüfsumme, Umgebungsprüfungen"]
+```
+
+| Regel aus 324-3 | Umsetzung |
+|---|---|
+| Jeder Release automatisch auf staging | `release.yml` Job `deploy-staging` → `deploy.yml` mit `environment: staging` |
+| Nach prod nur nach den Gates | Job `gate` in `deploy.yml` (nur bei prod), danach Freigabe im Environment `prod` |
+| prod erhält dieselben Artefakte | `gh release download` + `sha256sum --check`; nach dem Deployment Vergleich der SHA-256 des **laufenden** Jars (per SSM) mit `checksums.txt` |
+| Push auf main deployt nichts | `release.yml` reagiert nur auf Tags `v*`; `deploy.yml` nur auf Aufruf/Run workflow |
+| Pro Umgebung nur Geändertes | `scripts/detect-changes.sh <tag> <laufendes-backend> <laufendes-frontend>` – vergleicht mit der Version, die die Umgebung über `/version.txt` bzw. `version.txt` meldet |
+| Keine parallelen Deployments in dieselbe Umgebung | `concurrency: group: deploy-${{ inputs.environment }}` auf dem Deploy-Job; staging und prod können parallel laufen |
+| Manuelles Deployment einer Version mit Auswahl der Umgebung | `workflow_dispatch` mit `environment` (staging/prod), Tag über „Use workflow from“; für prod laufen dieselben Gates und dieselbe Freigabe |
+
+### 9.2 Schutz der Umgebung prod (324-3 Teil 1)
+
+| Einstellung (Settings → Environments → prod) | Wert | Wirkung |
+|---|---|---|
+| Required reviewers | `MrCodeBS` | Deploy-Job wartet, bis freigegeben wird (Testkonzept 9.2: zweite Person; im Einzelprojekt die verantwortliche Person) |
+| Prevent self-review | aus | sonst könnte im Einzelprojekt niemand freigeben – in einem Team einschalten |
+| Allow administrators to bypass | **aus** | auch Admins müssen die Freigabe durchlaufen |
+| Deployment branches and tags | nur Tags `v*` | Deployments nach prod nur von Release-Tags aus – auch Hotfix-Tags (`v1.8.1` auf `hotfix/1.8`) passen. Ein Deploy von `main` wird abgewiesen. |
+
+Zusätzlich prüft `deploy.yml` im Job `prepare`, dass ein prod-Deployment **vom Tag selbst** gestartet wurde
+(„Use workflow from“ = Tag). So läuft immer die Workflow-Version, die zum Release gehört.
+
+### 9.3 GitHub Environments, Variablen und Secrets (324-2 Teil 4)
+
+| Wert | staging | prod | Ablage | Begründung |
+|---|---|---|---|---|
+| `INSTANCE_ID`, `ARTIFACTS_BUCKET`, `FRONTEND_BUCKET`, `FRONTEND_URL`, `VERSION_URL` | eigene Werte | eigene Werte | **Environment Variables**, gleiche Namen | nicht geheim, pro Umgebung verschieden; gleiche Namen → identischer Deploy-Job, nur `environment:` unterscheidet sich |
+| `AWS_REGION` | us-east-1 | us-east-1 | Repository Variable | für beide gleich |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | gleich | gleich | **Repository Secrets** | geheim; im Learner Lab liegen beide Umgebungen im selben Konto – getrennte Credentials sind nicht möglich |
+| SSH-Schlüssel | – | – | gar nicht | Deployment über SSM, kein Port 22 offen |
+| `terraform.tfstate`, Lab-Credentials-Datei | – | – | **nicht in GitHub** | State nur lokal (`iac/envs/<env>/`), Credentials nur lokal bzw. als Secret |
+
+Die früheren Repository-Variablen mit staging-Werten wurden **gelöscht**: Ein Job ohne `environment:` bekommt
+dadurch keine Zielwerte und bricht im Schritt „Check environment configuration“ ab, statt still nach staging zu deployen.
+
+Nach `tofu destroy`/`apply` einer Umgebung müssen deren 5 Environment Variables neu gesetzt werden:
+`iac/update-github-env.sh <staging|prod>` liest sie aus `tofu output` und setzt sie mit `gh variable set --env` –
+so wird keiner vergessen und keiner im falschen Environment gesetzt. Kontrolle: Workflow **Environment Demo**
+(`env-demo.yml`), der pro Umgebung nur die Variablen ausgibt (keine Secrets).
+
+Im echten Betrieb: pro Umgebung ein eigenes AWS-Konto bzw. eine eigene OIDC-Rolle, als **Environment Secret** bzw.
+`role-to-assume` pro Environment – dann kann ein staging-Job prod gar nicht erreichen.
+
+### 9.4 Smoke-Tests und Umgebungsprüfungen (324-3 Teil 2)
+
+Nach **jedem** Deployment (staging und prod), auch wenn nichts deployt werden musste:
+
+| Schritt | Skript | Prüft | Schlägt fehl, wenn |
+|---|---|---|---|
+| Smoke-Tests | [`scripts/smoke-test.sh`](../scripts/smoke-test.sh) | Frontend erreichbar und vollständig (`config.js`, `app.js`), Frontend-Version, Web-Konsole (ttyd-Seite), Backend-Version | eine Prüfung nicht stimmt |
+| Artefakt | Schritt in `deploy.yml` | SHA-256 des laufenden Jars (`sha256sum` per SSM) == `checksums.txt` des Releases | Jar ≠ Release |
+| Umgebungsprüfungen | [`scripts/env-checks.sh`](../scripts/env-checks.sh) | `config.js` gehört zur Umgebung und zeigt auf deren Konsole, STAGING-Hinweis nur auf staging, Ports 7681 und 22 von aussen zu, nginx ohne Versionsnummer, CORS auf `/version.txt`, keine internen Dateien im öffentlichen Bucket | eine Prüfung nicht stimmt |
+
+Alle Prüfungen sind **nur lesend** (HTTP-GET/HEAD, TCP-Connect, `sha256sum`) und lesen die URLs aus den
+Environment Variables. Ergebnis: Job Summary, Artefakt `testreport-<env>-<tag>` (Markdown + JUnit-XML) und – nur bei
+Erfolg auf staging – `staging-report-<version>.md` als Release-Asset (Gate 1 für prod).
+
+> Die Umgebungsprüfungen sind unsere Umsetzung der Anforderungen aus der Umgebungsmatrix. Der Auftrag 450-2 lag
+> uns nicht vor; zusätzliche Prüfungen daraus werden in `env-checks.sh` ergänzt.
+
+### 9.5 Credentials laufen ab, bevor freigegeben wird (324-3 Teil 3)
+
+Die Freigabe für prod kann Stunden oder Tage nach dem staging-Deployment kommen; Learner-Lab-Credentials gelten
+höchstens 4 Stunden.
+
+- **Secrets werden erst beim Start des Jobs gelesen** – also *nach* der Freigabe. Deshalb gilt: vor der Freigabe
+  Lab starten, die drei Secrets erneuern, **dann** freigeben. Gates und Freigabe brauchen keine AWS-Credentials.
+- Sind sie trotzdem abgelaufen, schlägt `configure-aws-credentials` bzw. „Check AWS credentials“ sofort fehl
+  (Annotation *security token … invalid*), **bevor** etwas deployt wird. Nachdeployen: Secrets erneuern →
+  *Re-run failed jobs*. Gates und Release bleiben gültig, es wird nichts neu gebaut. Real passiert bei
+  [v1.6.0, Versuch 1](https://github.com/MrCodeBS/450-tictactest-mvk/actions/runs/49751209234) → Versuch 2 grün.
+- Läuft die Lab-Session während der Wartezeit ab, sind die Instanzen gestoppt. Nach dem Lab-Start laufen sie mit
+  derselben Version weiter (EIP, `app.env`); danach Secrets erneuern und freigeben.
+- Echte Firmen: OIDC – kurzlebige Credentials werden pro Job neu ausgestellt, das Problem entfällt.
+
+### 9.6 Notfall-Anleitung: Hotfix (324-3 Teil 4)
+
+Wann: Fehler auf prod, der **sofort** behoben werden muss, während auf staging oder `main` Unfertiges liegt.
+Sonst: normaler Release oder Rollback (9.7).
+
+```mermaid
+flowchart TD
+  bug["1 Fehler auf prod gemeldet"] --> ver["2 laufende prod-Version ermitteln<br/>curl VERSION_URL → z. B. 1.8.0"]
+  ver --> br["3 git switch -c hotfix/1.8 v1.8.0"]
+  br --> test["4 Regressionstest schreiben<br/>→ muss FEHLSCHLAGEN"]
+  test --> fix["5 Fix → Test grün, alle Tests grün"]
+  fix --> tag["6 CHANGELOG, Commit, Tag v1.8.1 auf hotfix/1.8<br/>git push origin hotfix/1.8 v1.8.1"]
+  tag --> stg["7 Release → automatisch staging<br/>(Abnahme des laufenden Releases pausiert)"]
+  stg --> abn["8 verkürzte Abnahme<br/>docs/abnahme/v1.8.1.md auf main"]
+  abn --> prod["9 Run workflow: Tag v1.8.1, prod<br/>Gates + Freigabe"]
+  prod --> back["10 git merge --no-ff hotfix/1.8 → main<br/>(CHANGELOG-Konflikt: beide Einträge behalten)"]
+  back --> next["11 nächster Release ab main (v1.11.0)<br/>→ staging hat wieder neueren Stand"]
+```
+
+Schritt für Schritt:
+
+1. **Version auf prod feststellen**: `curl http://<prod>/version.txt` → `1.8.0`.
+2. **Branch vom prod-Tag**: `git fetch --tags && git switch -c hotfix/1.8 v1.8.0`.
+   Nie vom aktuellen `main` – dort liegen ungeprüfte Änderungen.
+3. **Regressionstest zuerst**: Test, der den Fehler zeigt. `./gradlew test` → muss **fehlschlagen**.
+4. **Fix** im Code, `./gradlew test` → alle grün.
+5. **Version**: Patch erhöhen (`1.8.0` → `1.8.1`), Eintrag `## [1.8.1] … (Hotfix)` in `CHANGELOG.md`.
+6. **Commit + Tag auf dem Hotfix-Branch**:
+   `git commit -am "fix: …" && git tag v1.8.1 && git push origin hotfix/1.8 && git push origin v1.8.1`.
+7. **Release prüfen**: Actions → Release läuft auf den Tag, baut, deployt nach **staging**. Der Hotfix wird
+   *nicht* als „Latest“ markiert, wenn es schon eine höhere Version gibt.
+8. **Abnahme** auf staging (Fehler weg, Kernfälle ok), Protokoll `docs/abnahme/v1.8.1.md` mit
+   `**Ergebnis:** bestanden` **auf `main`** committen.
+9. **Promotion**: Actions → Deploy → Run workflow → *Use workflow from: Tags → v1.8.1*, Umgebung **prod** →
+   Gates grün → Freigabe → prod meldet `1.8.1`. Deployt wird nur, was sich gegenüber 1.8.0 geändert hat.
+10. **Zurück nach main**: `git switch main && git merge --no-ff hotfix/1.8`, Konflikte (meist `CHANGELOG.md`)
+    lösen, Tests, Push. Vergessen → der nächste Release bringt den Fehler auf prod zurück (Regression).
+11. **staging wieder auf aktuellen Stand**: nächsten Release ab `main` taggen (hier `v1.11.0`) – er enthält den Fix.
+    Der pausierte Release (`v1.10.0`) darf ohne Fix nicht mehr nach prod.
+12. Branch `hotfix/1.8` aufbewahren, bis ein Release ≥ 1.11.0 auf prod läuft, dann löschen.
+
+**Geprüfte Vermutungen aus 324-1 (Szenario C, Frage 6):**
+
+| Vermutung | Ergebnis |
+|---|---|
+| Erzeugt der Release-Workflow auch einen Release, wenn der Tag nicht auf `main` liegt? | **Ja.** `on: push: tags: v*` greift für jeden Tag ([Release v1.8.1](https://github.com/MrCodeBS/450-tictactest-mvk/actions/runs/49772702183)). |
+| Womit vergleicht die Änderungserkennung bei einem Hotfix-Tag? | Seit 324-3 mit der **laufenden** Version der Zielumgebung: staging lief 1.8.0/1.10.0 → nur Backend; prod lief 1.8.0/1.8.0 → nur Backend. Das stimmt. Der alte Vergleich mit dem Vorgänger-Tag (`git describe "${TAG}^"`) hätte auf dem Hotfix-Branch zwar `v1.8.0` gefunden, wäre aber für staging falsch gewesen. |
+| Welcher Release ist danach „Latest“? Spielt das eine Rolle? | Ohne Anpassung wäre v1.8.1 (später erstellt) „Latest“ geworden. Jetzt setzt `release.yml` `make_latest` nur für die höchste Version → **v1.10.0 blieb Latest**. Für das Deployment spielt es keine Rolle: die Instanz startet nach einem Neustart die Version aus `app.env`, nicht „Latest“. |
+| Was steht im Changelog? | Auf dem Hotfix-Branch: v1.8.1 ohne 1.9/1.10. Nach dem Merge auf `main`: alle Einträge (Konflikt von Hand gelöst). Der Release-Text verlinkt jetzt das CHANGELOG **des Tags**, nicht von `main`. |
+
+### 9.7 Rollback
+
+- **Wann**: Fehler ist neu in der laufenden Version, eine frühere, **freigegebene** Version war gut (Abnahmeprotokoll `bestanden`), keine inkompatiblen Daten.
+- **Wie**: Actions → Deploy → Run workflow → *Use workflow from: Tag der alten Version*, Umgebung prod. Gates prüfen,
+  dass diese Version damals auf staging bestanden hat und abgenommen wurde → Freigabe → Deployment.
+  Die Änderungserkennung vergleicht mit der laufenden Version und deployt nur die betroffenen Teile.
+- **Einschränkung**: Tags vor v1.6.0 enthalten die neue Pipeline noch nicht und haben kein Abnahmeprotokoll →
+  nur v1.6.0 und neuer sind per Promotion-Weg rollback-fähig.
+
+### 9.8 Nachweis (324-3 Teil 5)
+
+| # | Fall | Läufe | staging vorher → nachher | prod vorher → nachher |
+|---|---|---|---|---|
+| 1 | **Normale Promotion** v1.6.0 | [Release + staging](https://github.com/MrCodeBS/450-tictactest-mvk/actions/runs/49751209234), [Abnahme](abnahme/v1.6.0.md), [prod (freigegeben)](https://github.com/MrCodeBS/450-tictactest-mvk/actions/runs/49752750294) | 1.4.0/1.5.0 → **1.6.0/1.6.0** | 1.4.0/1.5.0 → **1.6.0/1.6.0** |
+| 2a | **Abgelehnter Release** v1.7.0 (nur Backend) | [Release + staging](https://github.com/MrCodeBS/450-tictactest-mvk/actions/runs/49753525647), [Abnahme: abgelehnt](abnahme/v1.7.0.md), [prod-Versuch: Gate 2 rot](https://github.com/MrCodeBS/450-tictactest-mvk/actions/runs/49754130899) | 1.6.0/1.6.0 → 1.7.0/1.6.0 | **1.6.0/1.6.0 unverändert** |
+| 2b | **Überspringen** v1.8.0 (Korrektur + Frontend) | [Release + staging](https://github.com/MrCodeBS/450-tictactest-mvk/actions/runs/49754674418), [Abnahme](abnahme/v1.8.0.md), [prod (freigegeben)](https://github.com/MrCodeBS/450-tictactest-mvk/actions/runs/49755473101) | 1.7.0/1.6.0 → 1.8.0/1.8.0 | 1.6.0/1.6.0 → **1.8.0/1.8.0** (beide Teile, Vergleich mit 1.6.0) |
+| 3 | **Fehlgeschlagenes Gate** v1.9.0 (Frontend absichtlich ohne `config.js`) | [Release: Smoke-Test rot](https://github.com/MrCodeBS/450-tictactest-mvk/actions/runs/49769099008), [prod-Versuch: Gate 1 rot](https://github.com/MrCodeBS/450-tictactest-mvk/actions/runs/49769599670) | 1.8.0/1.8.0 → 1.8.0/**1.9.0 (kaputt)** | **1.8.0/1.8.0 unverändert** |
+| 4 | **Hotfix** v1.8.1 (Ctrl+D-Absturz) während v1.10.0 auf staging in Abnahme und WIP auf `main` | [v1.10.0 → staging](https://github.com/MrCodeBS/450-tictactest-mvk/actions/runs/49769783835), [v1.8.1 → staging](https://github.com/MrCodeBS/450-tictactest-mvk/actions/runs/49772702183), [Abnahme](abnahme/v1.8.1.md), [v1.8.1 → prod (freigegeben)](https://github.com/MrCodeBS/450-tictactest-mvk/actions/runs/49778793385), [v1.11.0 → staging](https://github.com/MrCodeBS/450-tictactest-mvk/actions/runs/49779317638) | 1.8.0/1.10.0 → 1.8.1/1.10.0 → **1.8.1/1.11.0** (v1.11.0: Backend-Code = 1.8.1 inkl. Fix, daher nicht neu deployt) | 1.8.0/1.8.0 → **1.8.1/1.8.0** (nur Backend) |
+| 5 | **Rollback** prod auf frühere freigegebene Version | siehe unten | – | – |
+
+**Dieselbe Datei auf staging und prod (Fall 1):**
+
+| | SHA-256 des laufenden Jars |
+|---|---|
+| Release v1.6.0 `checksums.txt` | `e93753abdd204609652f7e2299f94867042e471de7521586ad33ddbe43f1ac7c` |
+| staging nach Deployment | `e93753abdd204609652f7e2299f94867042e471de7521586ad33ddbe43f1ac7c` |
+| prod nach Promotion | `e93753abdd204609652f7e2299f94867042e471de7521586ad33ddbe43f1ac7c` |
+
+Ebenso v1.8.0 (`9dd36867…fe674`) und v1.8.1 (`e2cf8e12…bcdd6`) – jeweils staging = prod = Release.
+
+**Hotfix nimmt nichts mit (Fall 4):** `git diff --stat v1.8.0 v1.8.1` → nur `HumanPlayer.java`, `TicTacToeMain.java`,
+`TicTacToeConsoleE2ETest.java`, `CHANGELOG.md`. Der Regressionstest `e2e_endOfInputEndsGameGracefully` schlug vor dem
+Fix mit `IllegalStateException: No input available` fehl. Auf prod 1.8.0 zeigte Ctrl+D einen Java-Stacktrace im
+Browser, auf 1.8.1 „Eingabe beendet - Partie abgebrochen.“ Der Fix ist mit dem Merge
+`Merge branch 'hotfix/1.8'` auf `main` und in v1.11.0 enthalten.
+
+**Push auf main deployt nichts:** Die Commits auf `main` (z. B. WIP-Rangliste, Abnahmeprotokolle) haben nur CI
+gestartet, keinen Deploy-Lauf – die Deploy-Läufe stammen ausschliesslich von Tags und „Run workflow“.
 
 ---
 

@@ -186,24 +186,27 @@ Alle geforderten Kriterien für Modul 450 und 324 sind erfüllt:
 | **dev** (lokal) | eigener Code während der Entwicklung | Unit-, Property- und E2E-Konsolentests (`./gradlew test`), Spiel lokal in ttyd | ✅ |
 | **CI** (jeder Push) | jeder Commit auf jedem Branch | alle JUnit-/jqwik-/Pioneer-Tests, Branch-Coverage-Gate ≥ 90 %, IaC `tofu fmt` + `validate` für staging und prod | ✅ |
 | **Release** (Tag `v*`) | das Artefakt, das ausgeliefert wird | Tests erneut, Build von Jar + Frontend-Zip, SHA-256 in `checksums.txt` | ✅ |
-| **staging** | das **Release-Artefakt** in produktionsnaher Umgebung | Prüfsumme, Smoke-Test (ganze Partie mit Eingaben 0–8 auf der Instanz), Versionsprüfung Backend (`/version.txt`) und Frontend (`version.txt`), `config.js` vorhanden | ✅ |
+| **staging** | das **Release-Artefakt** in produktionsnaher Umgebung | Prüfsumme, Smoke-Test auf der Instanz (ganze Partie 0–8), Smoke-Tests von aussen (`scripts/smoke-test.sh`), SHA-256 des laufenden Jars, Umgebungsprüfungen (`scripts/env-checks.sh`) | ✅ |
 | **staging – Abnahme** | Verhalten aus Sicht der Spielenden | Abnahme-Checkliste (9.3); 📝 automatisierter Browser-E2E-Test (Seite laden, Partie im Terminal spielen) | 📝 |
-| **prod** | dass die Promotion geklappt hat | gleiche Prüfungen wie staging nach dem Deployment (Smoke-Test, Versionen) | ✅ (manuell ausgelöst) |
+| **prod** | dass die Promotion geklappt hat | gleiche Prüfungen wie staging nach dem Deployment: Smoke-Tests, Prüfsumme des laufenden Jars, Umgebungsprüfungen (Report als Artefakt) | ✅ |
 | **prod – Betrieb** | laufender Betrieb | 📝 Monitoring: Erreichbarkeit Frontend + `/version.txt` alle 5 min, Alarm bei Fehler | 📝 |
 
 ### 9.2 Promotion-Regeln (dev → staging → prod)
 
 Ein Release darf nur weiter, wenn **alle** Bedingungen des Übergangs erfüllt sind. Es wird **nie** neu gebaut: Weitergereicht wird immer dasselbe Artefakt (gleiche SHA-256).
 
-| Übergang | Bedingungen (Quality Gate) | Wer entscheidet | Status |
+| Übergang | Bedingungen (Quality Gate) | Wer entscheidet | Umsetzung in der Pipeline |
 |---|---|---|---|
-| **dev → main** | CI grün: alle Tests, Branch-Coverage ≥ 90 %, `tofu validate` | Pipeline (automatisch) | ✅ |
-| **main → Release (Tag)** | CI auf dem getaggten Commit grün, `CHANGELOG.md` ergänzt, Version nach SemVer | Entwickler:in (setzt den Tag) | ✅ |
-| **Release → staging** | Release-Workflow grün (Tests + Build), Prüfsummen vorhanden | Pipeline (automatisch) | ✅ |
-| **Deployment staging gilt als erfolgreich** | Prüfsumme ok, Smoke-Test ok (sonst bleibt alte Version aktiv), `/version.txt` == neue Version innert 2 min, Frontend liefert neue `version.txt`, `config.js` vorhanden | Pipeline (automatisch, Workflow rot bei Fehler) | ✅ |
-| **staging → prod** | Deployment auf staging erfolgreich **und** Abnahme-Checkliste (9.3) bestanden **und** keine offenen Fehler mit Schweregrad „hoch“ **und** Freigabe durch eine zweite Person | Required Reviewer im GitHub Environment `prod` (z. B. Teampartner:in / Lehrperson) | 📝 324-3 |
-| **Deployment prod gilt als erfolgreich** | gleiche Prüfungen wie staging; sonst **Rollback** auf die vorherige prod-Version | Pipeline + Betrieb | ✅ Prüfungen, 📝 automatischer Rollback |
-| **Hotfix → prod** | wie staging → prod, aber verkürzte Abnahme: Fehler reproduziert und behoben, Smoke-Test, Kernfälle der Checkliste (Start, Zug, Spielende) | Freigabe durch zweite Person | 📝 |
+| **dev → main** | CI grün: alle Tests, Branch-Coverage ≥ 90 %, `tofu fmt`/`validate` für staging und prod | Pipeline | **technisch**: `ci.yml` (Tests, `coverage_gate.py`), `iac.yml` (Matrix staging/prod). Merge trotz roter CI ist möglich → Branch-Protection wäre nötig (organisatorisch) |
+| **main → Release (Tag)** | Tests auf dem getaggten Commit grün, `CHANGELOG.md` ergänzt, Version nach SemVer | Entwickler:in (setzt den Tag) | Tests: **technisch** (`release.yml` → `./gradlew test`, sonst kein Release). CHANGELOG/SemVer: **organisatorisch** |
+| **Release → staging** | Release gebaut, Prüfsummen vorhanden | Pipeline (automatisch) | **technisch**: `release.yml` Job `deploy-staging` → `deploy.yml` (`environment: staging`); `sha256sum --check` vor dem Deployment |
+| **Deployment staging gilt als erfolgreich** | Smoke-Test auf der Instanz (sonst bleibt alte Version aktiv), Smoke-Tests von aussen (Frontend, Web-Konsole, Versionen), SHA-256 des laufenden Jars = Release, Umgebungsprüfungen | Pipeline | **technisch**: `tictactest-deploy` (SSM), Schritte *Smoke-Tests*, *Same artifact*, *Umgebungspruefungen* in `deploy.yml`; Workflow rot bei Fehler. Nur bei Erfolg wird `staging-report-X.Y.Z.md` an den Release gehängt |
+| **staging → prod** | 1. Deployment auf staging erfolgreich, 2. Abnahme-Checkliste (9.3) bestanden, 3. keine offenen Fehler mit Schweregrad „hoch“, 4. Freigabe durch die verantwortliche Person | Required Reviewer im GitHub Environment `prod` | 1. **technisch**: Gate 1 – `staging-report-X.Y.Z.md` muss am Release hängen. 2. **technisch** geprüft (Gate 2: `docs/abnahme/vX.Y.Z.md` auf `main` mit `**Ergebnis:** bestanden`), Durchführung der Abnahme **organisatorisch**. 3. **technisch**: Gate 3 – `gh issue list --label schweregrad:hoch`; Labeln **organisatorisch**. 4. **technisch**: Required Reviewers, kein Admin-Bypass, nur Tags `v*` |
+| **Abgelehnter Release** | darf nie nach prod, auch nicht manuell | – | **technisch**: Gate 2 bricht bei `**Ergebnis:** abgelehnt` ab; der manuelle Weg (Run workflow, prod) läuft durch dieselben Gates |
+| **Deployment prod gilt als erfolgreich** | gleiche Prüfungen wie staging | Pipeline | **technisch**: dieselben Schritte in `deploy.yml` mit `environment: prod` (inkl. „kein STAGING-Hinweis“). Rollback bei Fehler: **organisatorisch** (manuell, `docs/deployment.md` 9.7) |
+| **Hotfix → prod** | wie staging → prod, verkürzte Abnahme: Fehler reproduziert, Regressionstest (vor Fix rot), behoben, Kernfälle | Required Reviewer | Gates + Freigabe **technisch** wie oben; Regressionstest rot-vor-grün und Branch ab prod-Tag **organisatorisch** (Notfall-Anleitung in `docs/deployment.md` 9.6) |
+
+**Anpassung für 324-3:** Ursprünglich war „Freigabe durch eine zweite Person“ gefordert. Im Einzelprojekt ist die einzige Person gleichzeitig Auslösende und Freigebende; GitHub erlaubt das nur mit ausgeschaltetem *Prevent self-review*. Regel daher: Freigabe durch die verantwortliche Person (Required Reviewer), im Team zusätzlich *Prevent self-review* einschalten.
 
 **Ablehnung**: Fällt ein Release auf staging durch, bleibt er auf staging (oder staging wird auf die prod-Version zurückgesetzt); er wird **nie** nach prod befördert. Die Korrektur kommt mit einer neuen Version, die alle Gates erneut durchläuft (Szenario B).
 
@@ -219,4 +222,4 @@ Ein Release darf nur weiter, wenn **alle** Bedingungen des Übergangs erfüllt s
 | 6 | Zwei Tabs gleichzeitig | zwei unabhängige Partien |
 | 7 | Änderungen laut `CHANGELOG.md` | sichtbar bzw. nachvollziehbar |
 
-Ergebnis (bestanden / abgelehnt mit Grund) wird im Release-Kommentar bzw. als Freigabe-Kommentar im Deployment festgehalten 📝.
+Ergebnis (bestanden / abgelehnt mit Grund) wird in `docs/abnahme/vX.Y.Z.md` auf `main` festgehalten (Vorlage: `docs/abnahme/TEMPLATE.md`). Die freigebende Person findet den Link in der Job Summary des Gate-Jobs ✅.
