@@ -3,6 +3,13 @@
 Alle nennenswerten Änderungen an diesem Projekt werden in dieser Datei dokumentiert.
 Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.0.0/) und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
+## [1.6.0] - 2026-12-16
+
+### Added
+- **Pipeline (324-3):** Promotion nach prod mit Gates (staging-Report, Abnahmeprotokoll, keine offenen schweregrad:hoch), Freigabe im GitHub Environment `prod`, Smoke-Tests und Umgebungsprüfungen nach jedem Deployment, Änderungserkennung gegen die laufende Version.
+- **Backend:** Das Spiel zeigt beim Start seine Version an.
+- **Frontend:** Hinweis „STAGING“ auf Nicht-prod-Umgebungen (aus `config.js`).
+
 ## [1.5.0] - 2026-11-25
 
 ### Changed
