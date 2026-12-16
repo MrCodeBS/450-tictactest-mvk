@@ -19,6 +19,18 @@ import ch.bbw.m450.tictactoe.players.HumanPlayer;
 class TicTacToeConsoleE2ETest {
 
     @Test
+    @StdIo({"4"})
+    @DisplayName("E2E (Regression v1.7.0): Abfrage nennt den eigenen Stein")
+    void e2e_promptNamesOwnStone(StdIn in, StdOut out) {
+        // Wer CROSS spielt, muss nach "X" gefragt werden (v1.7.0 fragte nach "O" -> Abnahme abgelehnt)
+        new HumanPlayer().play(new Stone[TicTacToeMain.BOARD_SIZE], Stone.CROSS);
+
+        assertThat(out.capturedLines())
+            .anyMatch(line -> line.contains("Wohin setzt du dein X?"))
+            .noneMatch(line -> line.contains("Wohin setzt du dein O?"));
+    }
+
+    @Test
     @StdIo({"0", "3", "6"})
     @DisplayName("E2E: Human as CROSS wins against GreedyPlayer with full game flow")
     void e2e_humanWinsAsCrossAgainstGreedy(StdIn in, StdOut out) {
