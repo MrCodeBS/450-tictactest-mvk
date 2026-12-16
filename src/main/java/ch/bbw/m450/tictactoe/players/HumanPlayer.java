@@ -12,6 +12,16 @@ import ch.bbw.m450.tictactoe.TicTacToePlayer;
  */
 public class HumanPlayer implements TicTacToePlayer {
 
+	/**
+	 * The player closed the input (e.g. Ctrl+D in the web console). Subclass of IllegalStateException
+	 * so existing callers keep working, but main() can end the game gracefully.
+	 */
+	public static class NoMoreInputException extends IllegalStateException {
+		public NoMoreInputException() {
+			super("No input available for HumanPlayer");
+		}
+	}
+
 	private final Scanner scanner;
 
 	public HumanPlayer() {
@@ -31,7 +41,7 @@ public class HumanPlayer implements TicTacToePlayer {
 		while (true) {
 			System.out.println(TicTacToeMain.toString(board) + "Wohin setzt du dein " + (colorToPlay == Stone.CROSS ? "X" : "O") + "? (0-8): ");
 			if (!scanner.hasNextLine()) {
-				throw new IllegalStateException("No input available for HumanPlayer");
+				throw new NoMoreInputException();
 			}
 			String line = scanner.nextLine().trim();
 			try {
