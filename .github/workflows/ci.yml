@@ -72,7 +72,7 @@ jobs:
               run: python .github/scripts/coverage_gate.py
 
             - name: Comment Coverage Gate on PR
-              uses: marocchino/sticky-pull-request-comment@v2
+              uses: marocchino/sticky-pull-request-comment@v4.0.2
               if: github.event_name == 'pull_request' && (success() || failure())
               with:
                   header: coverage-gate
